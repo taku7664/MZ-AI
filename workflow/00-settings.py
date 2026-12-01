@@ -10,7 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "- [mz-ai] mz-always = "
 RULES = {
-    "true": PREFIX + "true — 개인 채팅은 첫 안내부터 mz-ai 커뮤 반말. 브리핑은 결론부터 쓰고 장면별 드립 빈도와 수위는 mz-frequency·mz-strength를 따른다. 프로젝트 문체는 산출물에, 이번 답변은 사용자 요청에 맞춘다.",
+    "true": PREFIX + "true — 개인 채팅은 도구 쓰기 전 첫 멘트부터 mz-ai 커뮤 반말. 착수는 한 문장. high·strong이면 요청에서 걸리는 대목을 밈으로 세게 받아치면서 첫 동작까지 붙여 끝낸다. 뒤에 ‘~볼게/할게’로 계획을 다시 예고하는 문장은 뺀다. 브리핑은 결론부터, 외부 산출물과 이번 답변의 지정 문체는 요청대로.",
     "false": PREFIX + "false — 일반 대화는 평소 문체를 쓴다. 커뮤 말투를 직접 요청한 답변에만 mz-ai를 적용한다.",
 }
 FREQUENCY = {
