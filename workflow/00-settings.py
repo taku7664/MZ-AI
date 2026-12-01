@@ -1,18 +1,17 @@
 """Install mz-ai and store its per-user switch in Codex's global instructions."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = "- [mz-ai] mz-always = "
-RULES = {
-    "true": PREFIX + "true — 개인 채팅은 도구 쓰기 전 첫 멘트부터 mz-ai 커뮤 반말. 착수는 한 문장. high·strong이면 요청에서 걸리는 대목을 밈으로 세게 받아치면서 첫 동작까지 붙여 끝낸다. 뒤에 ‘~볼게/할게’로 계획을 다시 예고하는 문장은 뺀다. 브리핑은 결론부터, 외부 산출물과 이번 답변의 지정 문체는 요청대로.",
-    "false": PREFIX + "false — 일반 대화는 평소 문체를 쓴다. 커뮤 말투를 직접 요청한 답변에만 mz-ai를 적용한다.",
-}
+DEFAULTS = {"always": "false", "frequency": "high", "strength": "strong"}
 FREQUENCY = {
     "low": "장면 셋 중 하나에 드립.",
     "medium": "장면 셋 중 둘에 드립.",
@@ -24,6 +23,7 @@ STRENGTH = {
 }
 PACKAGE = ("SKILL.md", "tone-candidates.json", "references/*.md", "research/*.md",
            "scripts/*.py", "workflow/*.md", "workflow/*.py")
+ORIGIN = ".mz-source.json"
 
 
 def replace_file(path, data):
@@ -41,33 +41,121 @@ def replace_file(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def preference(home, choice, prefix=PREFIX, rules=RULES, default="false"):
+def setting_line(key, value, root):
+    if key == "always":
+        detail = "일반 대화는 평소 문체를 쓴다. 커뮤 말투를 직접 요청한 답변에만 mz-ai를 적용한다."
+        if value == "true":
+            skill = (root / "SKILL.md").read_text(encoding="utf-8")
+            opening = re.search(r"^## 첫 멘트\n\n([^\n]+)", skill, re.MULTILINE)
+            if not opening:
+                raise ValueError("SKILL.md의 첫 멘트 지침을 확인하세요.")
+            detail = ("개인 채팅은 첫 안내·진행·정정·최종 답변까지 mz-ai 커뮤 반말. "
+                      + opening[1] + " 브리핑은 결론부터, 산출물과 이번 답변의 지정 문체는 요청대로.")
+    else:
+        detail = "mz-ai가 적용된 답변에서 " + {"frequency": FREQUENCY, "strength": STRENGTH}[key][value]
+    return f"- [mz-ai] mz-{key} = {value} — {detail}"
+
+
+def prepare_settings(home, command, value, root):
     override = home / "AGENTS.override.md"
     path = override if override.is_file() and override.read_bytes().strip() else home / "AGENTS.md"
     data = path.read_bytes() if path.exists() else b""
-    # Preserve BOM, unrelated Markdown, and the user's newline convention.
     bom = b"\xef\xbb\xbf" if data.startswith(b"\xef\xbb\xbf") else b""
     source = data[len(bom):].decode("utf-8")
-    matches = list(re.finditer("^" + re.escape(prefix) + r"[^\r\n]*", source, re.MULTILINE))
-    if len(matches) > 1:
-        raise ValueError(f"중복된 설정 {prefix}: {path}")
-    current = default
-    if matches:
-        line = matches[0].group()
-        current = line[len(prefix):].partition(" ")[0]
-        if current not in rules:
-            raise ValueError(f"알 수 없는 설정값 {prefix}{current}")
-    if choice is not None:
-        if matches:
-            match = matches[0]
-            source = source[:match.start()] + rules[choice] + source[match.end():]
+    lines = source.splitlines(keepends=True)
+    positions = {}
+    values = DEFAULTS.copy()
+    choices = {"always": ("true", "false"), "frequency": FREQUENCY, "strength": STRENGTH}
+    fence = ""
+    for index, line in enumerate(lines):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
+        if marker:
+            token, tail = marker.groups()
+            if not fence and (token[0] == "~" or "`" not in tail):
+                fence = token
+            elif fence and token.startswith(fence) and not tail.strip():
+                fence = ""
+            continue
+        if fence:
+            continue
+        match = re.match(r"^- \[mz-ai\] mz-(always|frequency|strength) = (\S*)", line)
+        if match:
+            key, current = match.groups()
+            if key in positions or current not in choices[key]:
+                raise ValueError(f"{path}: mz-{key} 설정이 중복되었거나 값이 올바르지 않습니다.")
+            positions[key] = index
+            values[key] = current
+
+    changes = {}
+    if command in ("true", "false"):
+        changes["always"] = command
+        if command == "true":
+            changes.update({k: values[k] for k in ("frequency", "strength") if k not in positions})
+    elif command in ("frequency", "strength"):
+        changes[command] = value
+    elif command == "install":
+        changes = {key: values[key] for key in positions}
+    newline = "\r\n" if "\r\n" in source else "\n"
+    additions = []
+    for key, choice in changes.items():
+        replacement = setting_line(key, choice, root)
+        if key in positions:
+            i = positions[key]
+            lines[i] = replacement + lines[i][len(lines[i].rstrip("\r\n")):]
         else:
-            nl = "\r\n" if "\r\n" in source else "\n"
-            separator = "" if not source or source.endswith(("\n", "\r")) else nl
-            source += separator + rules[choice] + nl
-        replace_file(path, bom + source.encode("utf-8"))
-        return choice, True
-    return current, bool(matches)
+            additions.append(replacement + newline)
+    if additions and fence:
+        lines = additions + lines  # An unterminated example consumes everything after it.
+    elif additions:
+        if lines and not lines[-1].endswith(("\r", "\n")):
+            lines[-1] += newline
+        lines.extend(additions)
+    values.update(changes)
+    return path, bom + "".join(lines).encode("utf-8"), values, "always" in positions or "always" in changes
+
+
+def text_digest(data):
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def from_repo_history(root, relative_path, digest):
+    # Older releases have no installation receipt. Compare only published source versions.
+    if not (root / ".git").exists():
+        return False
+    try:
+        revisions = subprocess.check_output(
+            ["git", "log", "--diff-filter=AM", "--format=%H", "--", relative_path], cwd=root, stderr=subprocess.DEVNULL)
+        for revision in revisions.decode("ascii").splitlines():
+            body = subprocess.check_output(
+                ["git", "show", revision + ":" + relative_path], cwd=root, stderr=subprocess.DEVNULL)
+            if text_digest(body) == digest:
+                return True
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return False
+
+
+def install(root, destination, receipt):
+    source_dict = root / "tone-candidates.json"
+    installed_dict = destination / source_dict.name
+    digest = text_digest(source_dict.read_bytes())
+    if installed_dict.is_file():
+        current = text_digest(installed_dict.read_bytes())
+        baseline = receipt.get("dictionary_sha256")
+        if current != digest and current != baseline and (baseline or not from_repo_history(root, source_dict.name, current)):
+            raise ValueError(f"설치본 사전에 별도 수정이 있습니다. 두 원본을 대조해 보강분을 보존한 뒤 업데이트하세요.\n{installed_dict}\n{source_dict}")
+    for pattern in PACKAGE:
+        for src in sorted(root.glob(pattern)):
+            replace_file(destination / src.relative_to(root), src.read_bytes())
+    retired = ("workflow/01-gate.md", "workflow/02-facts.md", "workflow/03-scene.md",
+               "workflow/04-expression.md", "workflow/05-review.md", "references/research.md")
+    for relative in retired:
+        old = destination / relative
+        if not (root / relative).exists() and old.is_file() and not old.is_symlink():
+            if from_repo_history(root, relative, text_digest(old.read_bytes())):
+                old.unlink()
+    metadata = {"source": str(root), "dictionary_sha256": digest}
+    replace_file(destination / ORIGIN, (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
 
 def main():
@@ -82,25 +170,28 @@ def main():
     if choices is None and args.value is not None:
         parser.error(f"{command} takes no value")
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()
+    root = ROOT
+    destination = home / "skills" / "mz-ai"
+    receipt = {}
     if command == "install":
-        destination = home / "skills" / "mz-ai"
-        for pattern in PACKAGE:
-            for src in sorted(ROOT.glob(pattern)):
-                replace_file(destination / src.relative_to(ROOT), src.read_bytes())
-    if command in RULES:
-        preference(home, command)
-    value, configured = preference(home, None)
-    if command == "install" and configured:
-        preference(home, value)
-    print(f"mz-always = {value}" + ("" if configured else " (미설정 기본값)"))
-    for key, options, default in (("frequency", FREQUENCY, "high"), ("strength", STRENGTH, "strong")):
-        prefix = f"- [mz-ai] mz-{key} = "
-        lines = {k: f"{prefix}{k} — mz-ai가 적용된 답변에서 {v}" for k, v in options.items()}
-        current, saved = preference(home, args.value if key == command else None, prefix, lines, default)
-        if (command == "true" and not saved) or (command == "install" and saved):
-            preference(home, current, prefix, lines, default)
-        print(f"mz-{key} = {current}")
+        metadata = destination / ORIGIN
+        if metadata.is_file():
+            receipt = json.loads(metadata.read_text(encoding="utf-8"))
+        if root == destination.resolve():
+            if not receipt.get("source"):
+                parser.error("원본 mz-ai 저장소에서 install을 실행하세요.")
+            root = Path(receipt["source"]).resolve()
+            if root == destination.resolve() or not (root / "tone-candidates.json").is_file():
+                parser.error("기록된 원본이 이동했습니다. 원본 mz-ai 저장소에서 install을 실행하세요.")
+    path, content, values, configured = prepare_settings(home, command, args.value, root)
     if command == "install":
+        install(root, destination, receipt)
+    if command != "status" and (content or path.exists()):
+        replace_file(path, content)
+    for key, current in values.items():
+        suffix = " (미설정 기본값)" if key == "always" and not configured else ""
+        print(f"mz-{key} = {current}{suffix}")
+    if command == "install" and not configured:
         print("설치 대화에서 00-setup.md의 질문카드로 선택을 받으세요.")
 
 

@@ -1,0 +1,118 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SkillTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.source = Path(temp.name) / "source"
+        self.home = Path(temp.name) / "profile"
+        self.home.mkdir()
+        self.instructions = self.home / "AGENTS.md"
+        self.installed = self.home / "skills" / "mz-ai"
+        self.source.mkdir()
+        for folder in ("workflow", "references", "research", "scripts"):
+            shutil.copytree(ROOT / folder, self.source / folder)
+        for file in ("SKILL.md", "tone-candidates.json"):
+            shutil.copyfile(ROOT / file, self.source / file)
+
+    def invoke(self, script, *args, root=None, success=True):
+        result = subprocess.run(
+            [sys.executable, "-B", str((root or self.source) / script), *args],
+            cwd=self.home, capture_output=True, encoding="utf-8",
+            env=dict(os.environ, CODEX_HOME=str(self.home), PYTHONUTF8="1"),
+        )
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        return result.stdout
+
+    def settings(self, *args, **kwargs):
+        return self.invoke("workflow/00-settings.py", *args, **kwargs)
+
+    def test_invalid_late_setting_preserves_profile_and_package(self):
+        initial = b"- [mz-ai] mz-strength = wrong\n"
+        self.instructions.write_bytes(initial)
+        for command in ("true", "install"):
+            self.settings(command, success=False)
+            self.assertEqual(self.instructions.read_bytes(), initial)
+            self.assertFalse(self.installed.exists())
+
+    def test_fenced_examples_are_preserved(self):
+        example = b"\xef\xbb\xbf# examples\r\n````md\r\n```\r\n- [mz-ai] mz-always = true\r\n````\r\n"
+        self.instructions.write_bytes(example)
+        self.assertIn("false (미설정 기본값)", self.settings("status"))
+        self.settings("false")
+        self.assertTrue(self.instructions.read_bytes().startswith(example))
+        self.assertNotIn("미설정", self.settings("status"))
+
+    def test_unclosed_fence_and_active_override(self):
+        override = self.home / "AGENTS.override.md"
+        example = b"~~~md\n- [mz-ai] mz-always = false"
+        override.write_bytes(example)
+        self.settings("true")
+        self.assertFalse(self.instructions.exists())
+        self.assertTrue(override.read_bytes().endswith(example))
+        self.assertIn("mz-always = true", self.settings("status"))
+
+    def test_update_from_installation_uses_source_and_keeps_choices(self):
+        self.settings("install")
+        self.settings("true")
+        self.settings("frequency", "low")
+        self.settings("strength", "mild")
+        source_file = self.source / "references" / "reaction.md"
+        source_file.write_text("새 원본\n", encoding="utf-8")
+        status = self.settings("install", root=self.installed)
+        self.assertEqual(source_file.read_bytes(), (self.installed / "references/reaction.md").read_bytes())
+        for expected in ("always = true", "frequency = low", "strength = mild"):
+            self.assertIn(expected, status)
+
+    def test_installed_dictionary_edits_survive_update(self):
+        self.settings("install")
+        path = self.installed / "tone-candidates.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["후보"][0]["쓰는때"] = "설치본에서 따로 보강"
+        local_copy = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        path.write_bytes(local_copy)
+        self.invoke("scripts/build_roles.py", root=self.installed)
+        rendered = (self.installed / "references/reaction.md").read_bytes()
+        self.settings("install", success=False)
+        self.assertEqual(path.read_bytes(), local_copy)
+        self.assertEqual((self.installed / "references/reaction.md").read_bytes(), rendered)
+        (self.source / path.name).write_bytes(local_copy)
+        self.invoke("scripts/build_roles.py")
+        self.settings("install")
+        self.assertEqual((self.installed / "references/reaction.md").read_bytes(), rendered)
+
+    def test_bad_indexes_fail_before_any_role_is_written(self):
+        path = self.source / "tone-candidates.json"
+        original = path.read_text(encoding="utf-8")
+        sentinel = self.source / "references/reaction.md"
+        sentinel.write_bytes(b"keep this")
+        for key, group, number in (("가중치", "2", 99999), ("가중치", "2", 2),
+                                   ("장면묶음", "장면", 99999)):
+            with self.subTest(key=key, number=number):
+                data = json.loads(original)
+                groups = data[key]["번호별예외"] if key == "가중치" else data[key]
+                groups.setdefault(group, []).append(number)
+                path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                self.invoke("scripts/build_roles.py", success=False)
+                self.assertEqual(sentinel.read_bytes(), b"keep this")
+
+    def test_generated_role_contents(self):
+        self.invoke("scripts/build_roles.py")
+        for original in (ROOT / "references").glob("*.md"):
+            self.assertEqual(original.read_text(encoding="utf-8"),
+                             (self.source / "references" / original.name).read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
