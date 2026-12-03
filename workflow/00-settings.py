@@ -24,6 +24,7 @@ STRENGTH = {
 PACKAGE = ("SKILL.md", "tone-candidates.json", "references/*.md", "research/*.md",
            "scripts/*.py", "workflow/*.md", "workflow/*.py")
 ORIGIN = ".mz-source.json"
+VOICE_ANCHOR = re.compile(r"^- \*\*말투:\*\*")
 
 
 def replace_file(path, data):
@@ -84,6 +85,7 @@ def prepare_settings(home, command, value, root):
     values = DEFAULTS.copy()
     choices = {"always": ("true", "false"), "frequency": FREQUENCY, "strength": STRENGTH}
     fence = ""
+    anchor = None
     for index, line in enumerate(lines):
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
         if marker:
@@ -95,6 +97,8 @@ def prepare_settings(home, command, value, root):
             continue
         if fence:
             continue
+        if anchor is None and VOICE_ANCHOR.match(line):
+            anchor = index
         match = re.match(r"^- \[mz-ai\] mz-(always|frequency|strength) = (\S*)", line)
         if match:
             key, current = match.groups()
@@ -113,6 +117,24 @@ def prepare_settings(home, command, value, root):
     elif command == "install":
         changes = {key: values[key] for key in positions}
     newline = "\r\n" if "\r\n" in source else "\n"
+    if anchor is not None and (changes or positions):
+        # Keep the switch beside the profile's own tone rule so it is read as the chat voice,
+        # not as the tail of an unrelated checklist.
+        block = []
+        for key in DEFAULTS:
+            if key in changes:
+                block.append(setting_line(key, changes[key], root) + newline)
+            elif key in positions:
+                block.append(lines[positions[key]].rstrip("\r\n") + newline)
+        for i in sorted(positions.values(), reverse=True):
+            del lines[i]
+            if i < anchor:
+                anchor -= 1
+        if not lines[anchor].endswith(("\r", "\n")):
+            lines[anchor] += newline
+        lines[anchor + 1:anchor + 1] = block
+        values.update(changes)
+        return path, bom + "".join(lines).encode("utf-8"), values, "always" in positions or "always" in changes
     additions = []
     for key, choice in changes.items():
         replacement = setting_line(key, choice, root)

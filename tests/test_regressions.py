@@ -89,6 +89,30 @@ class SkillTests(unittest.TestCase):
         self.settings("false")
         self.assertNotIn("사전 발췌", self.instructions.read_text(encoding="utf-8"))
 
+    def test_settings_sit_under_profile_tone_rule(self):
+        profile = ("## 사용자 설정\r\n\r\n- **대화 언어:** 한국어\r\n- **말투:** 사용자가 지정한 문체를 따른다.\r\n"
+                   "- **사용자 호칭:** 빡대리\r\n\r\n```md\r\n- **말투:** 예시\r\n```\r\n\r\n### 개선 지침\r\n\r\n- 기존 규칙.\r\n"
+                   "- [mz-ai] mz-strength = mild — 예전 위치\r\n")
+        self.instructions.write_bytes(profile.encode("utf-8"))
+        self.settings("true")
+        lines = self.instructions.read_bytes().decode("utf-8").split("\r\n")
+        tone = lines.index("- **말투:** 사용자가 지정한 문체를 따른다.")
+        self.assertTrue(lines[tone + 1].startswith("- [mz-ai] mz-always = true"))
+        self.assertTrue(lines[tone + 2].startswith("- [mz-ai] mz-frequency = high"))
+        self.assertTrue(lines[tone + 3].startswith("- [mz-ai] mz-strength = mild"))
+        self.assertEqual(lines[tone + 4], "- **사용자 호칭:** 빡대리")
+        self.assertEqual(sum("[mz-ai]" in line for line in lines), 3)
+        self.assertEqual(lines[-2], "- 기존 규칙.")
+        self.settings("install")
+        before = self.instructions.read_bytes()
+        self.assertEqual(before.decode("utf-8").split("\r\n")[tone + 3][:30], lines[tone + 3][:30])
+        self.settings("install")
+        self.assertEqual(self.instructions.read_bytes(), before)
+        self.settings("false")
+        lines = self.instructions.read_bytes().decode("utf-8").split("\r\n")
+        self.assertTrue(lines[tone + 1].startswith("- [mz-ai] mz-always = false"))
+        self.assertIn("mz-strength = mild", self.settings("status"))
+
     def test_update_from_installation_uses_source_and_keeps_choices(self):
         self.settings("install")
         self.settings("true")
