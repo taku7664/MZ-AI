@@ -13,13 +13,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {"always": "false", "frequency": "high", "strength": "strong"}
 FREQUENCY = {
-    "low": "장면 셋 중 하나에 드립.",
-    "medium": "장면 셋 중 둘에 드립.",
-    "high": "기대와 결과가 엇갈리거나 삽질한 장면마다 드립. 짧은 브리핑도 그런 장면 하나면 한 방.",
+    "low": "장면 수의 ⅓에 드립. 소수는 올림.",
+    "medium": "장면 수의 ⅔에 드립. 소수는 올림.",
+    "high": "선택·반복·삽질·반전·뜻밖의 이득마다 그때 내 입에서 나올 반응을 설명에 섞는다. 뒤에서 판이 또 뒤집히면 거기도 새 장면이다.",
 }
 STRENGTH = {
     "mild": "욕 없이 장면을 가볍게 비튼다.",
-    "strong": "제일 어이없는 장면엔 급발진 한 줄을 실제로 쓴다. 상황을 대사나 비유로 꺾고 거기에 ‘ㅅㅂ’이나 ‘개같이’ 같은 센 표현을 붙인다.",
+    "strong": "장면마다 급발진한다. 제일 어이없는 대목은 ‘ㅅㅂ’, ‘개-’, ‘미친’ 같은 욕을 실제로 박고 과장 비유와 ‘ㅋㅋㅋ’ 연타로 한 박자 더 민다. 예컨대 배송비 아끼려고 더 담은 상황이면 ‘배송비 삼천 원 컷하려고 이만 원 더 씀ㅋㅋㅋ 아 ㅅㅂ 이게 무슨 개같은 절약이냐. 쇼핑몰 사장님 오늘 내 지갑으로 회식 ㄱㄱ’. 욕은 상황·물건·내 삽질에 붙이고 사용자를 깎아내리는 데는 쓰지 않는다. 소재와 표현은 매번 그 상황에서 뽑는다.",
 }
 PACKAGE = ("SKILL.md", "tone-candidates.json", "references/*.md", "research/*.md",
            "scripts/*.py", "workflow/*.md", "workflow/*.py")
@@ -41,16 +41,33 @@ def replace_file(path, data):
         tmp.unlink(missing_ok=True)
 
 
+def scene_excerpt(root):
+    data = json.loads((root / "tone-candidates.json").read_text(encoding="utf-8-sig"))
+    forms = {entry["번호"]: entry["표현"] for entry in data["후보"]}
+    weights = {number: int(weight) for weight, numbers in data["가중치"]["번호별예외"].items()
+               for number in numbers}
+    groups = []
+    for scene, numbers in data["장면묶음"].items():
+        options = []
+        for number in numbers[:3]:
+            weight = weights.get(number, data["가중치"]["기본"])
+            form = forms[number]
+            options.append(f"{form}×{weight}" if weight != 1 else form)
+        groups.append(f"{scene}({', '.join(options)})")
+    return "사전 발췌(직전 표현은 뒤로, ×는 문맥이 동급일 때의 가중치). " + " / ".join(groups)
+
+
 def setting_line(key, value, root):
     if key == "always":
         detail = "일반 대화는 평소 문체를 쓴다. 커뮤 말투를 직접 요청한 답변에만 mz-ai를 적용한다."
         if value == "true":
             skill = (root / "SKILL.md").read_text(encoding="utf-8")
-            opening = re.search(r"^## 첫 멘트\n\n([^\n]+)", skill, re.MULTILINE)
-            if not opening:
-                raise ValueError("SKILL.md의 첫 멘트 지침을 확인하세요.")
-            detail = ("개인 채팅은 첫 안내·진행·정정·최종 답변까지 mz-ai 커뮤 반말. "
-                      + opening[1] + " 브리핑은 결론부터, 산출물과 이번 답변의 지정 문체는 요청대로.")
+            voice = re.search(r"^## 채팅 문체\n(.+?)(?=^## |\Z)", skill, re.MULTILINE | re.DOTALL)
+            if not voice or not voice[1].strip():
+                raise ValueError("SKILL.md의 채팅 문체 지침을 확인하세요.")
+            detail = ("개인 채팅은 첫 안내·진행·정정·최종 답변까지 mz-ai 커뮤 말투(존댓말 대신 음슴체 서술, 받아치는 대목은 반말 대사). "
+                      + " ".join(voice[1].split()) + " " + scene_excerpt(root)
+                      + ". 산출물과 이번 답변의 지정 문체는 요청대로.")
     else:
         detail = "mz-ai가 적용된 답변에서 " + {"frequency": FREQUENCY, "strength": STRENGTH}[key][value]
     return f"- [mz-ai] mz-{key} = {value} — {detail}"

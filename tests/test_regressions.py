@@ -63,6 +63,32 @@ class SkillTests(unittest.TestCase):
         self.assertTrue(override.read_bytes().endswith(example))
         self.assertIn("mz-always = true", self.settings("status"))
 
+    def test_update_syncs_all_chat_voice_paragraphs_only_when_enabled(self):
+        skill = self.source / "SKILL.md"
+        self.settings("true")
+        skill.write_text("# 스킬\n\n## 채팅 문체\n\n첫 안내 규칙.\n\n결과 본문 규칙.\n\n## 관리\n\n설치 전용 규칙.\n", encoding="utf-8")
+        self.settings("install")
+        active = self.instructions.read_text(encoding="utf-8")
+        self.assertIn("첫 안내 규칙. 결과 본문 규칙.", active)
+        self.assertNotIn("설치 전용 규칙.", active)
+        self.settings("false")
+        self.settings("install")
+        self.assertNotIn("결과 본문 규칙.", self.instructions.read_text(encoding="utf-8"))
+
+    def test_always_excerpt_tracks_dictionary_and_is_removed_when_off(self):
+        path = self.source / "tone-candidates.json"
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data["장면묶음"] = {"당황": [2, 1, 3, 4]}
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.settings("true")
+        self.assertIn("당황(엄…×5, 아 예?, 아뇨아뇨아뇨×2)", self.instructions.read_text(encoding="utf-8"))
+        data["장면묶음"]["당황"] = [1]
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.settings("install")
+        self.assertIn("당황(아 예?)", self.instructions.read_text(encoding="utf-8"))
+        self.settings("false")
+        self.assertNotIn("사전 발췌", self.instructions.read_text(encoding="utf-8"))
+
     def test_update_from_installation_uses_source_and_keeps_choices(self):
         self.settings("install")
         self.settings("true")
