@@ -7,10 +7,15 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from build_roles import build
+
+
 DEFAULTS = {"always": "false", "frequency": "high", "strength": "strong"}
 FREQUENCY = {
     "low": "장면 수의 ⅓에 드립. 소수는 올림.",
@@ -21,7 +26,7 @@ STRENGTH = {
     "mild": "욕 없이 장면을 가볍게 비튼다.",
     "strong": "장면마다 급발진한다. 제일 어이없는 대목은 ‘ㅅㅂ’, ‘개-’, ‘미친’ 같은 욕을 실제로 박고 과장 비유와 ‘ㅋㅋㅋ’ 연타로 한 박자 더 민다. 예컨대 배송비 아끼려고 더 담은 상황이면 ‘배송비 삼천 원 컷하려고 이만 원 더 씀ㅋㅋㅋ 아 ㅅㅂ 이게 무슨 개같은 절약이냐. 쇼핑몰 사장님 오늘 내 지갑으로 회식 ㄱㄱ’. 욕은 상황·물건·내 삽질에 붙이고 사용자를 깎아내리는 데는 쓰지 않는다. 소재와 표현은 매번 그 상황에서 뽑는다.",
 }
-PACKAGE = ("SKILL.md", "tone-candidates.json", "references/*.md", "research/*.md",
+PACKAGE = ("SKILL.md", "tone-candidates.json", "research/*.md",
            "scripts/*.py", "workflow/*.md", "workflow/*.py")
 ORIGIN = ".mz-source.json"
 VOICE_ANCHOR = re.compile(r"^- \*\*말투:\*\*")
@@ -42,23 +47,7 @@ def replace_file(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def scene_excerpt(root):
-    data = json.loads((root / "tone-candidates.json").read_text(encoding="utf-8-sig"))
-    forms = {entry["번호"]: entry["표현"] for entry in data["후보"]}
-    weights = {number: int(weight) for weight, numbers in data["가중치"]["번호별예외"].items()
-               for number in numbers}
-    groups = []
-    for scene, numbers in data["장면묶음"].items():
-        options = []
-        for number in numbers[:3]:
-            weight = weights.get(number, data["가중치"]["기본"])
-            form = forms[number]
-            options.append(f"{form}×{weight}" if weight != 1 else form)
-        groups.append(f"{scene}({', '.join(options)})")
-    return "사전 발췌(직전 표현은 뒤로, ×는 문맥이 동급일 때의 가중치). " + " / ".join(groups)
-
-
-def setting_line(key, value, root):
+def setting_line(key, value, root, excerpt):
     if key == "always":
         detail = "일반 대화는 평소 문체를 쓴다. 커뮤 말투를 직접 요청한 답변에만 mz-ai를 적용한다."
         if value == "true":
@@ -67,14 +56,14 @@ def setting_line(key, value, root):
             if not voice or not voice[1].strip():
                 raise ValueError("SKILL.md의 채팅 문체 지침을 확인하세요.")
             detail = ("개인 채팅은 첫 안내·진행·정정·최종 답변까지 mz-ai 커뮤 말투(존댓말 대신 음슴체 서술, 받아치는 대목은 반말 대사). "
-                      + " ".join(voice[1].split()) + " " + scene_excerpt(root)
+                      + " ".join(voice[1].split()) + " " + excerpt
                       + ". 산출물과 이번 답변의 지정 문체는 요청대로.")
     else:
         detail = "mz-ai가 적용된 답변에서 " + {"frequency": FREQUENCY, "strength": STRENGTH}[key][value]
     return f"- [mz-ai] mz-{key} = {value} — {detail}"
 
 
-def prepare_settings(home, command, value, root):
+def prepare_settings(home, command, value, root, excerpt):
     override = home / "AGENTS.override.md"
     path = override if override.is_file() and override.read_bytes().strip() else home / "AGENTS.md"
     data = path.read_bytes() if path.exists() else b""
@@ -123,7 +112,7 @@ def prepare_settings(home, command, value, root):
         block = []
         for key in DEFAULTS:
             if key in changes:
-                block.append(setting_line(key, changes[key], root) + newline)
+                block.append(setting_line(key, changes[key], root, excerpt) + newline)
             elif key in positions:
                 block.append(lines[positions[key]].rstrip("\r\n") + newline)
         for i in sorted(positions.values(), reverse=True):
@@ -137,7 +126,7 @@ def prepare_settings(home, command, value, root):
         return path, bom + "".join(lines).encode("utf-8"), values, "always" in positions or "always" in changes
     additions = []
     for key, choice in changes.items():
-        replacement = setting_line(key, choice, root)
+        replacement = setting_line(key, choice, root, excerpt)
         if key in positions:
             i = positions[key]
             lines[i] = replacement + lines[i][len(lines[i].rstrip("\r\n")):]
@@ -174,7 +163,7 @@ def from_repo_history(root, relative_path, digest):
     return False
 
 
-def install(root, destination, receipt):
+def install(root, destination, receipt, references):
     source_dict = root / "tone-candidates.json"
     installed_dict = destination / source_dict.name
     digest = text_digest(source_dict.read_bytes())
@@ -183,11 +172,20 @@ def install(root, destination, receipt):
         baseline = receipt.get("dictionary_sha256")
         if current != digest and current != baseline and (baseline or not from_repo_history(root, source_dict.name, current)):
             raise ValueError(f"설치본 사전에 별도 수정이 있습니다. 두 원본을 대조해 보강분을 보존한 뒤 업데이트하세요.\n{installed_dict}\n{source_dict}")
+    for name, body in references.items():
+        source = root / "references" / name
+        if not source.is_file() or source.read_text(encoding="utf-8") != body:
+            raise ValueError(f"원본에서 python scripts/build_roles.py를 먼저 실행하세요: {name}")
     for pattern in PACKAGE:
         for src in sorted(root.glob(pattern)):
             replace_file(destination / src.relative_to(root), src.read_bytes())
+    for name in references:
+        relative = Path("references") / name
+        replace_file(destination / relative, (root / relative).read_bytes())
     retired = ("workflow/01-gate.md", "workflow/02-facts.md", "workflow/03-scene.md",
-               "workflow/04-expression.md", "workflow/05-review.md", "references/research.md")
+               "workflow/04-expression.md", "workflow/05-review.md", "references/research.md",
+               "references/reaction.md", "references/action.md", "references/diagnosis.md",
+               "references/judgment.md", "references/outcome.md", "references/spelling.md")
     for relative in retired:
         old = destination / relative
         if not (root / relative).exists() and old.is_file() and not old.is_symlink():
@@ -222,9 +220,10 @@ def main():
             root = Path(receipt["source"]).resolve()
             if root == destination.resolve() or not (root / "tone-candidates.json").is_file():
                 parser.error("기록된 원본이 이동했습니다. 원본 mz-ai 저장소에서 install을 실행하세요.")
-    path, content, values, configured = prepare_settings(home, command, args.value, root)
+    references, excerpt = build(root) if command in ("true", "install") else ({}, "")
+    path, content, values, configured = prepare_settings(home, command, args.value, root, excerpt)
     if command == "install":
-        install(root, destination, receipt)
+        install(root, destination, receipt, references)
     if command != "status" and (content or path.exists()):
         replace_file(path, content)
     for key, current in values.items():

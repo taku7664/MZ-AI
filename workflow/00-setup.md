@@ -1,6 +1,6 @@
 # 00 설치와 설정
 
-업데이트하면 상시 적용 여부·드립 빈도·수위는 유지되고, 설치본의 역할 사전(`references/*.md`)은 원본 저장소의 파일로 덮어쓴다. 설치본의 역할 사전을 직접 고쳤다면 업데이트 전에 보강분을 원본 저장소의 `tone-candidates.json`에 옮기고 `python scripts/build_roles.py`로 역할 사전을 다시 생성한다. [사전 보강 절차](90-dictionary.md)
+업데이트하면 상시 적용 여부·드립 빈도·수위는 유지되고, 설치본의 공통·조합·장면 사전(`references/*.md`, `references/scenes/*.md`)은 원본 저장소의 파일로 덮어쓴다. 설치본의 생성 사전을 직접 고쳤다면 업데이트 전에 보강분을 원본 저장소의 `tone-candidates.json`에 옮기고 `python scripts/build_roles.py`로 다시 생성한다. [사전 보강 절차](90-dictionary.md)
 
 원본 저장소에서 `python workflow/00-settings.py install`을 실행한다. 설치본에서 실행하면 기록된 원본을 사용한다. 새 설치의 상시 적용 기본값은 OFF다. 설치 결과에 나온 현재값을 확인한다.
 

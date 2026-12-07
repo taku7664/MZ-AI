@@ -78,16 +78,22 @@ class SkillTests(unittest.TestCase):
     def test_always_excerpt_tracks_dictionary_and_is_removed_when_off(self):
         path = self.source / "tone-candidates.json"
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        data["장면묶음"] = {"당황": [2, 1, 3, 4]}
+        data["장면묶음"]["surprise"].reverse()
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self.settings("true")
-        self.assertIn("당황(엄…×5, 아 예?, 아뇨아뇨아뇨×2)", self.instructions.read_text(encoding="utf-8"))
-        data["장면묶음"]["당황"] = [1]
+        active = self.instructions.read_text(encoding="utf-8")
+        self.assertIn("추임새(엄×5", active)
+        self.assertIn("엄→근데/잠만", active)
+        self.assertIn("놀람·이상 징후=surprise", active)
+        self.assertNotIn("뭔데 이거", active)
+        data["상시선택"].append(145)
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.invoke("scripts/build_roles.py")
         self.settings("install")
-        self.assertIn("당황(아 예?)", self.instructions.read_text(encoding="utf-8"))
+        self.assertIn("뭔데 이거", self.instructions.read_text(encoding="utf-8"))
+        self.assertNotIn("**뭔데 이거**", (self.installed / "references/scenes/surprise.md").read_text(encoding="utf-8"))
         self.settings("false")
-        self.assertNotIn("사전 발췌", self.instructions.read_text(encoding="utf-8"))
+        self.assertNotIn("엄×5", self.instructions.read_text(encoding="utf-8"))
 
     def test_settings_sit_under_profile_tone_rule(self):
         profile = ("## 사용자 설정\r\n\r\n- **대화 언어:** 한국어\r\n- **말투:** 사용자가 지정한 문체를 따른다.\r\n"
@@ -118,10 +124,14 @@ class SkillTests(unittest.TestCase):
         self.settings("true")
         self.settings("frequency", "low")
         self.settings("strength", "mild")
-        source_file = self.source / "references" / "reaction.md"
-        source_file.write_text("새 원본\n", encoding="utf-8")
+        source_file = self.source / "references/scenes/failure.md"
+        path = self.source / "tone-candidates.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["장면정보"]["failure"]["흐름"] = "새 원본"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.invoke("scripts/build_roles.py")
         status = self.settings("install", root=self.installed)
-        self.assertEqual(source_file.read_bytes(), (self.installed / "references/reaction.md").read_bytes())
+        self.assertEqual(source_file.read_bytes(), (self.installed / "references/scenes/failure.md").read_bytes())
         for expected in ("always = true", "frequency = low", "strength = mild"):
             self.assertIn(expected, status)
 
@@ -133,22 +143,24 @@ class SkillTests(unittest.TestCase):
         local_copy = json.dumps(data, ensure_ascii=False).encode("utf-8")
         path.write_bytes(local_copy)
         self.invoke("scripts/build_roles.py", root=self.installed)
-        rendered = (self.installed / "references/reaction.md").read_bytes()
+        rendered = (self.installed / "references/common.md").read_bytes()
+        self.assertIn("설치본에서 따로 보강", rendered.decode("utf-8"))
         self.settings("install", success=False)
         self.assertEqual(path.read_bytes(), local_copy)
-        self.assertEqual((self.installed / "references/reaction.md").read_bytes(), rendered)
+        self.assertEqual((self.installed / "references/common.md").read_bytes(), rendered)
         (self.source / path.name).write_bytes(local_copy)
         self.invoke("scripts/build_roles.py")
         self.settings("install")
-        self.assertEqual((self.installed / "references/reaction.md").read_bytes(), rendered)
+        self.assertEqual((self.installed / "references/common.md").read_bytes(), rendered)
 
     def test_bad_indexes_fail_before_any_role_is_written(self):
         path = self.source / "tone-candidates.json"
         original = path.read_text(encoding="utf-8")
-        sentinel = self.source / "references/reaction.md"
+        sentinel = self.source / "references/common.md"
         sentinel.write_bytes(b"keep this")
         for key, group, number in (("가중치", "2", 99999), ("가중치", "2", 2),
-                                   ("장면묶음", "장면", 99999)):
+                                   ("장면묶음", "failure", 99999), ("추천후속", "2", 99999),
+                                   ("장면묶음", "failure", 2)):
             with self.subTest(key=key, number=number):
                 data = json.loads(original)
                 groups = data[key]["번호별예외"] if key == "가중치" else data[key]
@@ -157,11 +169,90 @@ class SkillTests(unittest.TestCase):
                 self.invoke("scripts/build_roles.py", success=False)
                 self.assertEqual(sentinel.read_bytes(), b"keep this")
 
-    def test_generated_role_contents(self):
+    def test_scene_combos_only_use_available_followups(self):
         self.invoke("scripts/build_roles.py")
-        for original in (ROOT / "references").glob("*.md"):
+        folder = self.source / "references/scenes"
+        surprise = (folder / "surprise.md").read_text(encoding="utf-8")
+        failure = (folder / "failure.md").read_text(encoding="utf-8")
+        self.assertIn("어라라 → 이게 왜 됨", surprise)
+        self.assertNotIn("이게 왜 됨", failure)
+        self.assertIn("입구컷 → 어림도 없지 / ㄲㅂ", failure)
+        self.assertIn("레전드 갱신", surprise)
+        self.assertIn("레전드 갱신", failure)
+        self.assertNotIn("엄 / 엄…", surprise)
+        self.assertNotIn("이게 되네", failure)
+        self.assertIn("숫자+트 → ㄲㅂ", failure)
+        self.assertIn("숫자+트 → 이게 되네", (folder / "success.md").read_text(encoding="utf-8"))
+
+    def test_scope_and_exposure_are_independent(self):
+        self.invoke("scripts/build_roles.py")
+        refs = self.source / "references"
+        common = (refs / "common.md").read_text(encoding="utf-8")
+        scenes = {p.stem: p.read_text(encoding="utf-8") for p in (refs / "scenes").glob("*.md")}
+        for label in ("냅다", "어찌저찌", "행동·결과+각", "딸깍"):
+            self.assertIn("- **" + label, common)
+            self.assertFalse(any("- **" + label in s for s in scenes.values()))
+        for label, expected in {
+            "날먹": {"success", "comparison", "progress"},
+            "의문의 1승": {"success", "comparison"},
+            "해치웠나?": {"success", "waiting"},
+            "그돈씨": {"comparison"}, "범인 검거": {"diagnosis"},
+            "난가?": {"mistake", "conversation"}, "야민정음": {"spelling"},
+        }.items():
+            self.assertNotIn("- **" + label, common)
+            self.assertEqual({k for k, s in scenes.items() if "- **" + label in s}, expected)
+        self.settings("true")
+        active = self.instructions.read_text(encoding="utf-8")
+        self.assertIn("추임새·강조·연결은 밈에서 뺀다", active)
+        self.assertIn("냅다→딸깍/찍먹", active)
+        self.assertIn("폼 미쳤다×2", active)
+        self.assertIn("야무지다", active)
+        self.assertNotIn("그돈씨", active)
+
+    def test_invalid_routes_and_impossible_combos_are_rejected(self):
+        path = self.source / "tone-candidates.json"
+        original = path.read_text(encoding="utf-8")
+        for change in (
+            lambda d: d["상시선택"].append(158),
+            lambda d: d["범용배치"].update({"75": ["progress"]}),
+            lambda d: d["범용배치"]["75"].append("missing"),
+            lambda d: d["장면묶음"]["progress"].append(75),
+            lambda d: d["장면묶음"]["progress"].append(116),
+            lambda d: d["추천후속"].update({"158": [71]}),
+            lambda d: d["추천후속"].update({"158": [8]}),
+        ):
+            data = json.loads(original)
+            change(data)
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            self.invoke("scripts/build_roles.py", success=False)
+
+    def test_weight_changes_only_reorder_candidates_in_their_role(self):
+        path = self.source / "tone-candidates.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["가중치"]["번호별예외"]["6"] = [157]
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.invoke("scripts/build_roles.py")
+        surprise = (self.source / "references/scenes/surprise.md").read_text(encoding="utf-8")
+        self.assertIn("## 평가\n\n- **레전드 갱신 (6)**", surprise)
+        self.settings("true")
+        active = self.instructions.read_text(encoding="utf-8")
+        self.assertNotIn("레전드 갱신×6", active)
+        self.assertIn("평가(폼 미쳤다×2,ㄹㅈㄷ×2", active)
+        self.assertIn("추임새(엄×5", active)
+
+    def test_stale_scene_stops_install_before_writes(self):
+        (self.source / "references/scenes/failure.md").write_bytes(b"outdated")
+        self.settings("install", success=False)
+        self.assertFalse(self.installed.exists())
+        self.assertFalse(self.instructions.exists())
+
+    def test_generated_reference_contents(self):
+        for copy in (self.source / "references").rglob("*.md"):
+            copy.unlink()
+        self.invoke("scripts/build_roles.py")
+        for original in (ROOT / "references").rglob("*.md"):
             self.assertEqual(original.read_text(encoding="utf-8"),
-                             (self.source / "references" / original.name).read_text(encoding="utf-8"))
+                             (self.source / original.relative_to(ROOT)).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
