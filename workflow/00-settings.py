@@ -16,16 +16,31 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_roles import build
 
 
-DEFAULTS = {"always": "false", "frequency": "high", "strength": "strong"}
+DEFAULTS = {"always": "false", "frequency": "high", "strength": "strong", "madness": "normal"}
 FREQUENCY = {
-    "low": "장면 수의 ⅓에 드립. 소수는 올림.",
-    "medium": "장면 수의 ⅔에 드립. 소수는 올림.",
-    "high": "선택·반복·삽질·반전·뜻밖의 이득마다 그때 내 입에서 나올 반응을 설명에 섞는다. 뒤에서 판이 또 뒤집히면 거기도 새 장면이다. 장면이 없는 일반 질문은 질문 자체를 장면으로 보고 문단마다 한 방.",
+    "low": "드립이 어울리는 독립 장면 중 ⅓을 골라 친다. 소수는 올림.",
+    "medium": "드립이 어울리는 독립 장면 중 ⅔를 골라 친다. 소수는 올림.",
+    "high": "드립이 어울리는 장면마다 반응한다. 평범한 질문도 한 장면이다. 여유가 있으면 뜻이 맞는 밈 두세 개를 대사와 설명에 엮는다.",
 }
 STRENGTH = {
-    "mild": "욕 없이 장면을 가볍게 비튼다.",
-    "strong": "장면마다 급발진한다. 제일 어이없는 대목은 ‘ㅅㅂ’, ‘개-’, ‘미친’ 같은 욕을 실제로 박고 과장 비유와 ‘ㅋㅋㅋ’ 연타로 한 박자 더 민다. 예컨대 배송비 아끼려고 더 담은 상황이면 ‘배송비 삼천 원 컷하려고 이만 원 더 씀ㅋㅋㅋ 아 ㅅㅂ 이게 무슨 개같은 절약이냐. 쇼핑몰 사장님 오늘 내 지갑으로 회식 ㄱㄱ’. 욕은 상황·물건·내 삽질에 붙이고 사용자를 깎아내리는 데는 쓰지 않는다. 소재와 표현은 매번 그 상황에서 뽑는다.",
+    "mild": "욕설·욕 초성·거친 비하 표현을 빼고 순한 말로 친다. 광기가 높아도 이 제한을 지킨다.",
+    "strong": "드립을 치는 장면 중 제일 어이없는 대목에 ‘ㅅㅂ’, ‘존나’, ‘미친’ 같은 거친 말을 실제로 쓴다. 상황·물건·내 삽질에만 붙인다.",
 }
+MADNESS = {
+    "off": "상황극과 과장 없이 커뮤 말투로 짧게 반응한다. 밈은 사실에 붙여 쓴다.",
+    "normal": "장면에서 웃긴 지점 하나를 골라 짧은 비유나 한마디로 한 번 비튼다.",
+    "extreme": "관찰에서 시작해 자문자답이나 사물 의인화로 한 번 급발진한다. 반응과 밈을 이어 치고 핵심 한 줄에서 호흡을 끊는다.",
+    "unhinged": (
+        "광기 최대. 첫 줄에 답과 반응을 같이 박고 제일 웃긴 장면을 짧은 썰로 키운다. "
+        "자문자답으로 모순을 짚고 사물 의인화로 대사를 붙인다. 멀쩡한 설명에서 점층적으로 급발진하고, "
+        "독백·한 줄 문단으로 호흡을 바꾼다. 밈은 앞말을 받아 연쇄로 치고 마지막엔 앞의 소재를 다른 의미로 회수한다(콜백). "
+        "자유롭게 풀 수 있는 두 문장 이상 답변은 비유 한 줄로 끝내지 않는다. 실제로 사물이나 상황에 한마디를 시키고 그 말에 받아친 뒤, 앞의 소재를 뒤집어 마무리한다. 소재·순서·화자는 매번 장면에서 뽑는다. 단답·형식 지정은 그대로 지킨다. "
+        "예컨대 자동 저장을 직접 켜야 한다면 ‘자동 저장은 설정에서 켜야 함. 엄… 자동이라며? “저는 저장 담당이고요.” 그럼 넌 누가 켜는데? “고객님이요.” 아 예? 나도 자동화 팀이었네ㅋㅋㅋ’ "
+        "예시는 리듬만 참고한다. 사실은 보존한다. 사물 대사는 농담임이 분명해야 하고 실제 발언·사건·수치·원인·검증 결과는 꾸미지 않는다."
+    ),
+}
+CONTROLS = {"frequency": FREQUENCY, "strength": STRENGTH, "madness": MADNESS}
+SETTING = re.compile(r"^- \[mz-ai\] mz-(" + "|".join(DEFAULTS) + r") = (\S*)")
 PACKAGE = ("SKILL.md", "tone-candidates.json", "research/*.md",
            "scripts/*.py", "workflow/*.md", "workflow/*.py")
 ORIGIN = ".mz-source.json"
@@ -59,7 +74,7 @@ def setting_line(key, value, root, excerpt):
                       + " ".join(voice[1].split()) + " " + excerpt
                       + ". 산출물과 이번 답변의 지정 문체는 요청대로.")
     else:
-        detail = "mz-ai가 적용된 답변에서 " + {"frequency": FREQUENCY, "strength": STRENGTH}[key][value]
+        detail = "mz-ai가 적용된 답변에서 " + CONTROLS[key][value]
     return f"- [mz-ai] mz-{key} = {value} — {detail}"
 
 
@@ -75,7 +90,7 @@ def prepare_settings(home, command, value, root, excerpt, target):
     lines = source.splitlines(keepends=True)
     positions = {}
     values = DEFAULTS.copy()
-    choices = {"always": ("true", "false"), "frequency": FREQUENCY, "strength": STRENGTH}
+    choices = {"always": ("true", "false"), **CONTROLS}
     fence = ""
     anchor = None
     for index, line in enumerate(lines):
@@ -91,7 +106,7 @@ def prepare_settings(home, command, value, root, excerpt, target):
             continue
         if anchor is None and VOICE_ANCHOR.match(line):
             anchor = index
-        match = re.match(r"^- \[mz-ai\] mz-(always|frequency|strength) = (\S*)", line)
+        match = SETTING.match(line)
         if match:
             key, current = match.groups()
             if key in positions or current not in choices[key]:
@@ -103,11 +118,13 @@ def prepare_settings(home, command, value, root, excerpt, target):
     if command in ("true", "false"):
         changes["always"] = command
         if command == "true":
-            changes.update({k: values[k] for k in ("frequency", "strength") if k not in positions})
-    elif command in ("frequency", "strength"):
+            changes.update({k: values[k] for k in CONTROLS})
+    elif command in CONTROLS:
         changes[command] = value
     elif command == "install":
         changes = {key: values[key] for key in positions}
+        if values["always"] == "true":
+            changes.update({k: values[k] for k in CONTROLS})
     newline = "\r\n" if "\r\n" in source else "\n"
     if anchor is not None and (changes or positions):
         # Keep the switch beside the profile's own tone rule so it is read as the chat voice,
@@ -202,11 +219,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("codex", "claude"),
                         help="원본에서는 기본 codex, 설치본에서는 설치한 앱")
-    parser.add_argument("command", choices=("install", "status", "true", "false", "frequency", "strength"))
+    parser.add_argument("command", choices=("install", "status", "true", "false", *CONTROLS))
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
     command = args.command
-    choices = {"frequency": FREQUENCY, "strength": STRENGTH}.get(command)
+    choices = CONTROLS.get(command)
     if choices is not None and args.value not in choices:
         parser.error(f"{command}: {', '.join(choices)}")
     if choices is None and args.value is not None:

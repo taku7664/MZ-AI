@@ -59,11 +59,13 @@ class SkillTests(unittest.TestCase):
         self.settings("true", root=installed)
         self.settings("frequency", "low", root=installed)
         self.settings("strength", "mild", root=installed)
+        self.settings("madness", "unhinged", root=installed)
         saved = profile.read_bytes()
         self.assertTrue(saved.startswith(prefix))
         self.assertIn("엄×5", saved.decode("utf-8"))
         self.assertIn(b"mz-frequency = low", saved)
         self.assertIn(b"mz-strength = mild", saved)
+        self.assertIn(b"mz-madness = unhinged", saved)
         self.settings("install", root=installed)
         self.assertEqual(profile.read_bytes(), saved)
         self.settings("false", "--target", "claude")
@@ -164,8 +166,9 @@ class SkillTests(unittest.TestCase):
         self.assertTrue(lines[tone + 1].startswith("- [mz-ai] mz-always = true"))
         self.assertTrue(lines[tone + 2].startswith("- [mz-ai] mz-frequency = high"))
         self.assertTrue(lines[tone + 3].startswith("- [mz-ai] mz-strength = mild"))
-        self.assertEqual(lines[tone + 4], "- **사용자 호칭:** 빡대리")
-        self.assertEqual(sum("[mz-ai]" in line for line in lines), 3)
+        self.assertTrue(lines[tone + 4].startswith("- [mz-ai] mz-madness = normal"))
+        self.assertEqual(lines[tone + 5], "- **사용자 호칭:** 빡대리")
+        self.assertEqual(sum("[mz-ai]" in line for line in lines), 4)
         self.assertEqual(lines[-2], "- 기존 규칙.")
         self.settings("install")
         before = self.instructions.read_bytes()
@@ -176,6 +179,56 @@ class SkillTests(unittest.TestCase):
         lines = self.instructions.read_bytes().decode("utf-8").split("\r\n")
         self.assertTrue(lines[tone + 1].startswith("- [mz-ai] mz-always = false"))
         self.assertIn("mz-strength = mild", self.settings("status"))
+
+    def test_madness_is_independent_and_survives_reinstall(self):
+        self.settings("true")
+        self.settings("frequency", "low")
+        self.settings("strength", "mild")
+        for level in ("off", "normal", "extreme", "unhinged"):
+            out = self.settings("madness", level)
+            for expected in ("always = true", "frequency = low", "strength = mild", "madness = " + level):
+                self.assertIn(expected, out)
+            active = self.instructions.read_text(encoding="utf-8")
+            self.assertEqual(active.count("[mz-ai] mz-madness ="), 1)
+            self.assertIn("욕설·욕 초성", active)
+            self.assertNotIn("문단마다", active)
+            self.assertNotIn("장면마다 급발진", active)
+            self.assertEqual("광기 최대" in active, level == "unhinged")
+        for term in ("자문자답", "사물 의인화", "점층적", "콜백", "호흡", "연쇄", "사실은 보존", "한마디를 시키고", "단답·형식 지정"):
+            self.assertIn(term, active)
+        self.settings("false")
+        self.assertIn("mz-madness = unhinged", self.settings("install"))
+        self.assertIn("mz-always = false", self.settings("status", root=self.installed))
+        self.settings("true", root=self.installed)
+        self.assertEqual(active, self.instructions.read_text(encoding="utf-8"))
+
+    def test_legacy_profile_migrates_only_on_write_and_keeps_examples(self):
+        initial = ("~~~\n- [mz-ai] mz-madness = extreme\n~~~\n"
+                   "- [mz-ai] mz-always = true — old\n- [mz-ai] mz-strength = mild — old\n"
+                   "- [mz-ai] mz-frequency = medium — old\n")
+        self.instructions.write_text(initial, encoding="utf-8")
+        self.assertIn("mz-madness = normal", self.settings("status"))
+        self.assertEqual(initial, self.instructions.read_text(encoding="utf-8"))
+        self.settings("install")
+        updated = self.instructions.read_text(encoding="utf-8")
+        self.assertTrue(updated.startswith(initial.split("- [mz-ai] mz-always")[0]))
+        for value in ("mz-strength = mild", "mz-frequency = medium", "mz-madness = normal"):
+            self.assertEqual(updated.count(value), 1)
+        self.settings("install")
+        self.assertEqual(updated, self.instructions.read_text(encoding="utf-8"))
+
+    def test_madness_only_and_invalid_settings(self):
+        self.settings("madness", "off")
+        saved = self.instructions.read_bytes()
+        self.assertNotIn(b"mz-always", saved)
+        self.settings("madness", "invalid", success=False)
+        self.assertEqual(saved, self.instructions.read_bytes())
+        for bad in (b"off", b"invalid"):
+            data = saved + b"- [mz-ai] mz-madness = " + bad + b"\n"
+            self.instructions.write_bytes(data)
+            self.settings("install", success=False)
+            self.assertEqual(data, self.instructions.read_bytes())
+            self.assertFalse(self.installed.exists())
 
     def test_update_from_installation_uses_source_and_keeps_choices(self):
         self.settings("install")
