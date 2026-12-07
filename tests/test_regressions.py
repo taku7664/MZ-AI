@@ -17,6 +17,7 @@ class SkillTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.source = Path(temp.name) / "source"
         self.home = Path(temp.name) / "profile"
+        self.claude = Path(temp.name) / "claude"
         self.home.mkdir()
         self.instructions = self.home / "AGENTS.md"
         self.installed = self.home / "skills" / "mz-ai"
@@ -30,13 +31,70 @@ class SkillTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-B", str((root or self.source) / script), *args],
             cwd=self.home, capture_output=True, encoding="utf-8",
-            env=dict(os.environ, CODEX_HOME=str(self.home), PYTHONUTF8="1"),
+            env=dict(os.environ, CODEX_HOME=str(self.home), CLAUDE_CONFIG_DIR=str(self.claude), PYTHONUTF8="1"),
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result.stdout
 
     def settings(self, *args, **kwargs):
         return self.invoke("workflow/00-settings.py", *args, **kwargs)
+
+    def test_claude_install_and_update_are_isolated(self):
+        self.settings("install")
+        self.settings("true")
+        self.settings("strength", "mild")
+        original = self.instructions.read_bytes()
+        installed = self.claude / "skills/mz-ai"
+        profile = self.claude / "CLAUDE.md"
+        self.assertIn("미설정 기본값", self.settings("--target", "claude", "install"))
+        self.assertFalse(profile.exists())
+        self.assertIn("mz-target = claude", self.settings("status", root=installed))
+        for p in (self.source / "references").rglob("*.md"):
+            self.assertEqual(p.read_bytes(), (installed / p.relative_to(self.source)).read_bytes())
+        self.assertEqual((installed / "SKILL.md").read_bytes(), (self.source / "SKILL.md").read_bytes())
+        override = self.claude / "AGENTS.override.md"
+        override.write_bytes(b"ignored")
+        prefix = b"\xef\xbb\xbf# Personal\r\n@local.md\r\n"
+        profile.write_bytes(prefix)
+        self.settings("true", root=installed)
+        self.settings("frequency", "low", root=installed)
+        self.settings("strength", "mild", root=installed)
+        saved = profile.read_bytes()
+        self.assertTrue(saved.startswith(prefix))
+        self.assertIn("엄×5", saved.decode("utf-8"))
+        self.assertIn(b"mz-frequency = low", saved)
+        self.assertIn(b"mz-strength = mild", saved)
+        self.settings("install", root=installed)
+        self.assertEqual(profile.read_bytes(), saved)
+        self.settings("false", "--target", "claude")
+        self.assertNotIn("엄×5", profile.read_text(encoding="utf-8"))
+        self.assertEqual(override.read_bytes(), b"ignored")
+        self.assertFalse((self.claude / "AGENTS.md").exists())
+        self.assertEqual(self.instructions.read_bytes(), original)
+        self.assertFalse((self.home / "CLAUDE.md").exists())
+
+    def test_claude_wrong_target_and_shared_homes_stop_before_writes(self):
+        self.settings("--target", "claude", "install")
+        installed = self.claude / "skills/mz-ai"
+        self.settings("--target", "codex", "true", root=installed, success=False)
+        self.claude = self.home
+        self.settings("--target", "claude", "install", success=False)
+        self.assertFalse(self.instructions.exists())
+        self.assertFalse(self.installed.exists())
+
+    def test_claude_unmanaged_skill_and_edited_dictionary_are_preserved(self):
+        installed = self.claude / "skills/mz-ai"
+        installed.mkdir(parents=True)
+        skill = installed / "SKILL.md"
+        skill.write_bytes(b"existing")
+        self.settings("--target", "claude", "install", success=False)
+        self.assertEqual(skill.read_bytes(), b"existing")
+        skill.unlink()
+        self.settings("--target", "claude", "install")
+        path = installed / "tone-candidates.json"
+        path.write_bytes(b"local edit")
+        self.settings("--target", "claude", "install", success=False)
+        self.assertEqual(path.read_bytes(), b"local edit")
 
     def test_invalid_late_setting_preserves_profile_and_package(self):
         initial = b"- [mz-ai] mz-strength = wrong\n"

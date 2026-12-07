@@ -1,12 +1,19 @@
 # MZ-AI
 
-Codex가 한국어로 첫 멘트부터 질문·진행·정정·결과 브리핑까지 커뮤 말투로 대화하는 스킬. 가령 음악 앱에서 셔플 버그를 하나 잡았다고 치자. 그러면 이런 식임.
+Codex와 Claude Code에서 한국어로 첫 멘트부터 질문·진행·정정·결과 브리핑까지 커뮤 말투로 대화하는 스킬. 가령 음악 앱에서 셔플 버그를 하나 잡았다고 치자. 그러면 이런 식임.
 
 > **셔플 켤 때마다 1번 트랙 나오던 거 고침.** 얘를 먼저 재생하고 나머지를 섞고 있었음. 아니 ㅅㅂ, 1번을 센터로 데뷔시켜 놓고 오디션을 열면 2번 트랙은 뭐 하러 줄 섰냐ㅋㅋ 이제 곡 순서부터 섞고 재생함. 폰에서도 첫 곡이 바뀌는 것까지 봄. 차에선 아직 안 틀어봄.
 
 ## 설치
 
-이 리포를 클론해서 Codex로 열고 **`mz-ai 설치해줘`**. 카드에서 상시 적용 여부를 고르면 끝. 기본은 OFF. 한 번만 쓸 땐 `$mz-ai`, 나중에 바꿀 땐 `mz-always 켜줘` 또는 `꺼줘`. [설치 절차](workflow/00-setup.md)
+이 리포를 클론해서 원하는 앱으로 열고 **`mz-ai 설치해줘`**. 상시 적용은 앱마다 따로 고르고 기본은 OFF임. [설치 절차](workflow/00-setup.md)
+
+| 앱 | 원본 저장소에서 직접 설치 | 한 번만 호출 | 상시 적용 켜기 |
+| --- | --- | --- | --- |
+| Codex | `python workflow/00-settings.py install` | `$mz-ai` | `python workflow/00-settings.py true` |
+| Claude Code | `python workflow/00-settings.py --target claude install` | `/mz-ai` | `python workflow/00-settings.py --target claude true` |
+
+설치 후 새 대화에서 호출하면 됨. 끌 땐 `true`를 `false`로 바꾸고, 현재값은 `status`로 확인함. Claude Code 개인 스킬과 지침은 [스킬 문서](https://code.claude.com/docs/en/skills)와 [메모리 문서](https://code.claude.com/docs/en/memory)의 사용자 경로를 따름.
 
 ## 셔플 한 건으로 뜯어보는 알고리즘
 

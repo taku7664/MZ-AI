@@ -1,5 +1,14 @@
 # 00 설치와 설정
 
+사용자가 지정한 앱을 우선하고, 지정하지 않으면 현재 실행 중인 앱에만 적용한다. 원본 저장소의 기본 대상은 Codex다. **Claude Code에서는 아래 모든 예시의 `python workflow/00-settings.py` 뒤에 `--target claude`를 붙인다.** 설치본 안에서 실행하면 자기 앱을 자동으로 선택한다. 스크립트 경로는 원본 또는 설치본 루트 기준이다.
+
+| 대상 | 개인 스킬 | 개인 지침 |
+| --- | --- | --- |
+| `--target codex` | `~/.codex/skills/mz-ai` | `~/.codex/AGENTS.md` 또는 내용이 있는 `AGENTS.override.md` |
+| `--target claude` | `~/.claude/skills/mz-ai` | `~/.claude/CLAUDE.md` |
+
+`CODEX_HOME`과 `CLAUDE_CONFIG_DIR`이 지정되어 있으면 각 앱의 기본 폴더 대신 사용한다. 앱 간 설정을 복사하지 않는다. Claude Code에서 직접 설치하려면 `python workflow/00-settings.py --target claude install`을 실행하고, 상시 적용을 선택하면 `python workflow/00-settings.py --target claude true`로 저장한다. `python workflow/00-settings.py --target claude status`로 대상과 선택값을 확인하고 새 대화에서 `/mz-ai`를 호출한다.
+
 업데이트하면 상시 적용 여부·드립 빈도·수위는 유지되고, 설치본의 공통·조합·장면 사전(`references/*.md`, `references/scenes/*.md`)은 원본 저장소의 파일로 덮어쓴다. 설치본의 생성 사전을 직접 고쳤다면 업데이트 전에 보강분을 원본 저장소의 `tone-candidates.json`에 옮기고 `python scripts/build_roles.py`로 다시 생성한다. [사전 보강 절차](90-dictionary.md)
 
 원본 저장소에서 `python workflow/00-settings.py install`을 실행한다. 설치본에서 실행하면 기록된 원본을 사용한다. 새 설치의 상시 적용 기본값은 OFF다. 설치 결과에 나온 현재값을 확인한다.

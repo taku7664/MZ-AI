@@ -1,4 +1,4 @@
-"""Install mz-ai and store its per-user switch in Codex's global instructions."""
+"""Install mz-ai and manage personal settings for Codex or Claude Code."""
 
 import argparse
 import hashlib
@@ -63,9 +63,12 @@ def setting_line(key, value, root, excerpt):
     return f"- [mz-ai] mz-{key} = {value} — {detail}"
 
 
-def prepare_settings(home, command, value, root, excerpt):
+def prepare_settings(home, command, value, root, excerpt, target):
     override = home / "AGENTS.override.md"
-    path = override if override.is_file() and override.read_bytes().strip() else home / "AGENTS.md"
+    if target == "claude":
+        path = home / "CLAUDE.md"
+    else:
+        path = override if override.is_file() and override.read_bytes().strip() else home / "AGENTS.md"
     data = path.read_bytes() if path.exists() else b""
     bom = b"\xef\xbb\xbf" if data.startswith(b"\xef\xbb\xbf") else b""
     source = data[len(bom):].decode("utf-8")
@@ -163,7 +166,7 @@ def from_repo_history(root, relative_path, digest):
     return False
 
 
-def install(root, destination, receipt, references):
+def install(root, destination, receipt, references, target):
     source_dict = root / "tone-candidates.json"
     installed_dict = destination / source_dict.name
     digest = text_digest(source_dict.read_bytes())
@@ -191,12 +194,14 @@ def install(root, destination, receipt, references):
         if not (root / relative).exists() and old.is_file() and not old.is_symlink():
             if from_repo_history(root, relative, text_digest(old.read_bytes())):
                 old.unlink()
-    metadata = {"source": str(root), "dictionary_sha256": digest}
+    metadata = {"source": str(root), "dictionary_sha256": digest, "target": target}
     replace_file(destination / ORIGIN, (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=("codex", "claude"),
+                        help="원본에서는 기본 codex, 설치본에서는 설치한 앱")
     parser.add_argument("command", choices=("install", "status", "true", "false", "frequency", "strength"))
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
@@ -206,14 +211,31 @@ def main():
         parser.error(f"{command}: {', '.join(choices)}")
     if choices is None and args.value is not None:
         parser.error(f"{command} takes no value")
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()
+    homes = {
+        "codex": Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve(),
+        "claude": Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser().resolve(),
+    }
+    destinations = {app: (base / "skills" / "mz-ai").resolve() for app, base in homes.items()}
+    if destinations["claude"] == destinations["codex"]:
+        parser.error("두 앱의 mz-ai 설치 경로가 같습니다. 설정 폴더를 분리하세요.")
+    installed = next((name for name, dest in destinations.items() if dest == ROOT), None)
+    if (ROOT / ORIGIN).is_file() and not installed:
+        parser.error("설치본과 현재 설정 경로가 다릅니다. CODEX_HOME 또는 CLAUDE_CONFIG_DIR을 확인하세요.")
+    if installed and args.target and installed != args.target:
+        parser.error("다른 앱을 변경하려면 원본 저장소에서 --target을 지정하세요.")
+    target = args.target or installed or "codex"
+    home = homes[target]
     root = ROOT
     destination = home / "skills" / "mz-ai"
     receipt = {}
+    metadata = destination / ORIGIN
+    if metadata.is_file():
+        receipt = json.loads(metadata.read_text(encoding="utf-8"))
+        if receipt.get("target", target) != target:
+            parser.error("설치 기록의 앱과 요청 대상이 다릅니다.")
     if command == "install":
-        metadata = destination / ORIGIN
-        if metadata.is_file():
-            receipt = json.loads(metadata.read_text(encoding="utf-8"))
+        if target == "claude" and not metadata.is_file() and destination.is_dir() and any(destination.iterdir()):
+            parser.error("기존 Claude Code mz-ai 폴더의 출처를 확인할 수 없어 덮어쓰지 않습니다.")
         if root == destination.resolve():
             if not receipt.get("source"):
                 parser.error("원본 mz-ai 저장소에서 install을 실행하세요.")
@@ -221,11 +243,12 @@ def main():
             if root == destination.resolve() or not (root / "tone-candidates.json").is_file():
                 parser.error("기록된 원본이 이동했습니다. 원본 mz-ai 저장소에서 install을 실행하세요.")
     references, excerpt = build(root) if command in ("true", "install") else ({}, "")
-    path, content, values, configured = prepare_settings(home, command, args.value, root, excerpt)
+    path, content, values, configured = prepare_settings(home, command, args.value, root, excerpt, target)
     if command == "install":
-        install(root, destination, receipt, references)
+        install(root, destination, receipt, references, target)
     if command != "status" and (content or path.exists()):
         replace_file(path, content)
+    print(f"mz-target = {target}")
     for key, current in values.items():
         suffix = " (미설정 기본값)" if key == "always" and not configured else ""
         print(f"mz-{key} = {current}{suffix}")
